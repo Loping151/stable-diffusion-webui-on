@@ -12,6 +12,7 @@ import safetensors.torch
 from omegaconf import OmegaConf, ListConfig
 from urllib import request
 import gc
+import ctypes
 import contextlib
 
 from modules import paths, shared, modelloader, devices, script_callbacks, sd_vae, sd_disable_initialization, errors, hashes, sd_models_config, sd_unet, sd_models_xl, cache, extra_networks, processing, lowvram, sd_hijack, patches
@@ -411,11 +412,30 @@ model_data = SdModelData()
 # checkpoints skips disk load; capacity is opts.sd_checkpoints_limit (active model included)
 model_memory_cache = collections.OrderedDict()
 
+try:
+    _libc = ctypes.CDLL("libc.so.6")
+except OSError:
+    _libc = None
+
+
+def _release_ram_to_os():
+    """Ask glibc to return freed heap back to the OS after dropping cached models. Freed torch CPU
+    weights otherwise stay pooled in the process (RSS high-water-mark); torch.cuda.empty_cache only
+    touches VRAM. No-op off glibc, and can't reclaim memory the allocator keeps pooled (e.g. pinned
+    host memory), so its effect is best confirmed by watching RSS."""
+    if _libc is not None:
+        try:
+            _libc.malloc_trim(0)
+        except Exception:
+            pass
+
 
 def clear_model_memory_cache():
     if model_memory_cache:
         print(f'Dropping {len(model_memory_cache)} model(s) from RAM cache')
         model_memory_cache.clear()
+        gc.collect()
+        _release_ram_to_os()
 
 
 def get_empty_cond(sd_model):
@@ -500,11 +520,15 @@ def forge_model_reload():
         model_data.sd_model = None
         model_data.forge_hash = ''
         memory_management.unload_all_models()
+        evicted = False
         while len(model_memory_cache) > cache_limit - 1:
             evicted_hash, _ = model_memory_cache.popitem(last=False)
             print(f'Model evicted from RAM cache: {evicted_hash}')
+            evicted = True
         memory_management.soft_empty_cache()
         gc.collect()
+        if evicted:
+            _release_ram_to_os()  # return the dropped model's heap to the OS (shrinks RSS)
 
     timer.record("unload existing model")
 
