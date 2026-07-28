@@ -408,9 +408,36 @@ class SdModelData:
 
 model_data = SdModelData()
 
-# RAM cache of fully-constructed engines (forge_hash -> sd_model), so switching
-# checkpoints skips disk load; capacity is opts.sd_checkpoints_limit (active model included)
+# RAM cache of fully-constructed engines (forge_hash -> sd_model), so switching checkpoints skips
+# rebuilding the engine. Capacity is decided PER ARCHITECTURE, not as one global count: legacy CLIP
+# checkpoints (SD1/SD2/SDXL/SD3) rebuild from disk in ~1-2s (the file stays in the OS page cache), so
+# caching them just wastes RAM -> 0. Architectures whose engine is expensive to reconstruct keep a
+# small cache (Anima loads a Qwen3 text encoder + DiT + Wan VAE, ~12s). Unknown / future non-legacy
+# archs (Z-Image, Qwen-Image, Flux, ...) fall back to _DEFAULT_ARCH_CACHE so they're cached too. To
+# tune, edit this table — the counts are per-arch and independent.
 model_memory_cache = collections.OrderedDict()
+
+_ARCH_CACHE_LIMITS = {
+    'anima': 1,
+}
+_DEFAULT_ARCH_CACHE = 1  # future non-legacy DiT archs (costly to rebuild)
+
+
+def _arch_key(sd_model):
+    """Coarse architecture key for the cache policy (is_* flags live on the engine)."""
+    if getattr(sd_model, 'is_anima', False):
+        return 'anima'
+    if any(getattr(sd_model, f, False) for f in ('is_sd1', 'is_sd2', 'is_sdxl', 'is_sd3')):
+        return 'legacy'  # fast to reload from disk -> not worth caching
+    return type(sd_model).__name__.lower()
+
+
+def _arch_cache_limit(sd_model):
+    key = _arch_key(sd_model)
+    if key == 'legacy':
+        return 0
+    return _ARCH_CACHE_LIMITS.get(key, _DEFAULT_ARCH_CACHE)
+
 
 try:
     _libc = ctypes.CDLL("libc.so.6")
@@ -428,6 +455,22 @@ def _release_ram_to_os():
             _libc.malloc_trim(0)
         except Exception:
             pass
+
+
+def _evict_over_capacity():
+    """Drop cached models beyond each architecture's per-arch limit, LRU within an arch (OrderedDict
+    keeps insertion order: oldest first, newest last). Returns True if anything was dropped."""
+    seen = collections.Counter()
+    evicted = False
+    for h in reversed(list(model_memory_cache.keys())):  # newest -> oldest
+        m = model_memory_cache[h]
+        key = _arch_key(m)
+        seen[key] += 1
+        if seen[key] > _arch_cache_limit(m):
+            del model_memory_cache[h]
+            print(f'Model evicted from RAM cache ({key}): {h}')
+            evicted = True
+    return evicted
 
 
 def clear_model_memory_cache():
@@ -511,20 +554,17 @@ def forge_model_reload():
 
     timer = Timer()
 
-    cache_limit = max(int(getattr(opts, 'sd_checkpoints_limit', 1) or 1), 1)
     sd_model = model_memory_cache.pop(current_hash, None)
 
     if model_data.sd_model:
-        if cache_limit > 1 and model_data.forge_hash:
+        # Stash the outgoing engine only if its architecture is worth caching; legacy CLIP models
+        # (limit 0) are just dropped and reloaded from disk next time (cheap).
+        if model_data.forge_hash and _arch_cache_limit(model_data.sd_model) > 0:
             model_memory_cache[model_data.forge_hash] = model_data.sd_model
         model_data.sd_model = None
         model_data.forge_hash = ''
         memory_management.unload_all_models()
-        evicted = False
-        while len(model_memory_cache) > cache_limit - 1:
-            evicted_hash, _ = model_memory_cache.popitem(last=False)
-            print(f'Model evicted from RAM cache: {evicted_hash}')
-            evicted = True
+        evicted = _evict_over_capacity()
         memory_management.soft_empty_cache()
         gc.collect()
         if evicted:
