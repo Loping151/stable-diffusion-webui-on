@@ -10,6 +10,7 @@ from backend.args import dynamic_args
 from modules import shared, sd_models, errors, scripts
 from backend.utils import load_torch_file
 from backend.patcher.lora import model_lora_keys_clip, model_lora_keys_unet, load_lora
+from backend.nn.anima_lora import remap_lora as remap_anima_lora
 
 
 def load_lora_for_models(model, clip, lora, strength_model, strength_clip, filename='default', online_mode=False):
@@ -17,6 +18,11 @@ def load_lora_for_models(model, clip, lora, strength_model, strength_clip, filen
 
     unet_keys = model_lora_keys_unet(model.model) if model is not None else {}
     clip_keys = model_lora_keys_clip(clip.cond_stage_model) if clip is not None else {}
+
+    # Base-stack Anima LoRAs match a depth-expanded DiT by name but hit the wrong blocks; realign.
+    lora, anima_remapped = remap_anima_lora(lora, unet_keys)
+    if anima_remapped > 0:
+        print(f'[LORA] Remapped {anima_remapped} Anima block keys for the expanded DiT: {filename}')
 
     lora_unmatch = lora
     lora_unet, lora_unmatch = load_lora(lora_unmatch, unet_keys)

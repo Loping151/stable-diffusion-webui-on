@@ -58,6 +58,23 @@ Pieces (all version-controlled):
   `timestep(sigma)=sigma`, and `sigma(index)` maps index 0 to `sigma_min` (>0) so the sampler
   never evaluates the model at sigma 0 (which would make `to_d=0/0` → NaN → black image).
 - `backend/loader.py` — routes `AnimaTransformer2DModel` → `IntegratedAnima`, registers engine.
+- `backend/nn/anima_lora.py` — block-index remap for depth-expanded DiTs (see next section).
+
+## Depth-expanded checkpoints (Anima-2.9B)
+[Anima-2.9B](https://huggingface.co/neko1121/Anima-2.9B) is a LLaMA-Pro style expansion of the base:
+12 fresh blocks interleaved into the 28-block stack (40 total, ~2.9B params), continued training on
+newer data. Everything else is unchanged — same Qwen3-0.6B text encoder, same VAE, same key layout —
+and the DiT config is read from the checkpoint, so 2.9B checkpoints (and finetunes of them) load
+with no extra setup.
+
+The catch is LoRAs. A LoRA trained on the 28-block base still *matches* an expanded checkpoint (same
+key names, same shapes) but lands on the wrong blocks, because base block `j` now lives at a higher
+index. Symptoms are subtle — characters drift, and the turbo LoRA degrades into ghosting/flat output
+because it no longer distills the layers it was trained for. `backend/nn/anima_lora.py` fixes this by
+remapping block indices at load time (`[LORA] Remapped N Anima block keys ...`); the 12 new blocks
+simply get no delta. Both generic/PEFT (`diffusion_model.blocks.N.*`) and kohya
+(`lora_unet_blocks_N_*`) naming are handled, `llm_adapter.blocks.*` is left alone (it isn't
+expanded), and non-expanded models are untouched. Add future expansions to `BLOCK_EXPANSIONS`.
 
 ## Standalone usage
 ```bash
