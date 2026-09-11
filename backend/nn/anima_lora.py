@@ -32,25 +32,37 @@ def _match(key):
     return None
 
 
-def _block_count(keys):
-    return len({int(m.group(2)) for m in map(_match, keys) if m is not None})
+def anima_block_count(model):
+    """DiT block count of a loaded Anima model; 0 for every other architecture.
+
+    Read off the module rather than a LoRA key map: `model_lora_keys_unet` accumulates keys across
+    checkpoints (mutable default argument), so a key map can describe a model that isn't loaded.
+    """
+    net = getattr(getattr(model, 'diffusion_model', None), 'net', None)
+    if net is None or not hasattr(net, 'llm_adapter'):  # llm_adapter is Anima's marker
+        return 0
+    return len(getattr(net, 'blocks', ()) or ())
 
 
-def _is_anima(keys):
-    """Anima marker: the LLM adapter is unique to it, so other DiTs never enter the remap path."""
-    return any('llm_adapter.blocks.' in k or 'llm_adapter_blocks_' in k for k in keys)
-
-
-def remap_lora(lora, model_keys):
+def remap_lora(lora, model):
     """Return (lora, remapped_key_count); a no-op unless `lora` targets a smaller Anima stack."""
-    if not _is_anima(model_keys):
+    model_blocks = anima_block_count(model)
+    if model_blocks == 0:
         return lora, 0
 
-    inserted = BLOCK_EXPANSIONS.get((_block_count(lora), _block_count(model_keys)))
+    indices = [int(m.group(2)) for m in map(_match, lora) if m is not None]
+    if not indices:
+        return lora, 0
+
+    # Size the LoRA by its highest block, so one already written for the expanded stack stays put.
+    inserted = BLOCK_EXPANSIONS.get((max(indices) + 1, model_blocks))
     if inserted is None:
         return lora, 0
 
-    kept = [n for n in range(_block_count(model_keys)) if n not in set(inserted)]
+    kept = [n for n in range(model_blocks) if n not in set(inserted)]
+    if max(indices) >= len(kept):  # sanity: never index past the table
+        return lora, 0
+
     remapped = {}
     count = 0
     for key, value in lora.items():

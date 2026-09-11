@@ -20,7 +20,7 @@ def load_lora_for_models(model, clip, lora, strength_model, strength_clip, filen
     clip_keys = model_lora_keys_clip(clip.cond_stage_model) if clip is not None else {}
 
     # Base-stack Anima LoRAs match a depth-expanded DiT by name but hit the wrong blocks; realign.
-    lora, anima_remapped = remap_anima_lora(lora, unet_keys)
+    lora, anima_remapped = remap_anima_lora(lora, model.model if model is not None else None)
     if anima_remapped > 0:
         print(f'[LORA] Remapped {anima_remapped} Anima block keys for the expanded DiT: {filename}')
 
