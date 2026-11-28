@@ -1,0 +1,8 @@
+{
+  "_class_name": "Krea2Pipeline",
+  "_diffusers_version": "0.38.0",
+  "transformer": [
+    "diffusers",
+    "Krea2Transformer2DModel"
+  ]
+}

@@ -878,6 +878,25 @@ def _apply_anima_turbo(p):
     p.cfg_scale = float(getattr(opts, 'anima_turbo_cfg', 1.0))
 
 
+def krea2_schedule_mode(sd_model):
+    """'turbo' (constant shift mu=1.15, what the 8-step distilled checkpoint was trained with) or
+    'raw' (resolution-dependent shift, the undistilled base). Auto: by checkpoint file name."""
+    mode = (getattr(opts, 'krea2_schedule', 'auto') or 'auto').lower()
+    if mode in ('turbo', 'raw'):
+        return mode
+    name = os.path.basename(getattr(sd_model, 'filename', '') or getattr(getattr(sd_model, 'sd_checkpoint_info', None), 'filename', '') or '').lower()
+    return 'raw' if ('raw' in name and 'turbo' not in name) else 'turbo'
+
+
+def _apply_krea2(p):
+    """Krea 2: set the flow time-shift for this request's resolution (no-op for other archs)."""
+    if not getattr(p.sd_model, 'is_krea2', False):
+        return
+    mode = krea2_schedule_mode(p.sd_model)
+    p.sd_model.set_shift_for(p.width, p.height, mode)
+    p.extra_generation_params['Krea2 schedule'] = mode
+
+
 def process_images_inner(p: StableDiffusionProcessing) -> Processed:
     """this is the main loop that both txt2img and img2img use; it calls func_init once inside all the scopes and func_sample once per batch"""
 
@@ -916,6 +935,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
 
     p.fill_fields_from_opts()
     _apply_anima_turbo(p)  # inject turbo LoRA + clamp steps/CFG before prompts are built
+    _apply_krea2(p)
     p.setup_prompts()
 
     if isinstance(seed, list):

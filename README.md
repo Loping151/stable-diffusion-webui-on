@@ -34,6 +34,7 @@ Forge 原有的功能说明、教程与 [NEWS](https://github.com/lllyasviel/sta
 | Anima | Cosmos-Predict2 DiT + Qwen3 + LLM adapter | 2B；单文件 DiT，外挂文本编码器与 VAE | [ANIMA.md](ANIMA.md) |
 | Z-Image / Z-Image-Turbo | Tongyi NextDiT + Qwen3 + AutoencoderKL | 约 6B；Turbo 8 步生成 1024² | [ZIMAGE.md](ZIMAGE.md) |
 | FLUX.1 Krea [dev] | Flux 架构 | 复用 Forge 现有 Flux 引擎，fp8 可在单张 24G 显卡运行 | [KREA.md](KREA.md) |
+| Krea 2 (Turbo / Raw) | 12B 单流 DiT + Qwen3-VL-4B + Qwen-Image VAE | 按显卡自动选 int8 W8A8（Hadamard 旋转）+ int8 注意力；Turbo 8 步：4090 约 2.4 s（832×1216）/ 4.0 s（1024×1536），3090 约 5.3 s / 8.9 s | [KREA2.md](KREA2.md) |
 | Qwen-Image | 20B MMDiT + Qwen2.5-VL | fp8 量化后 20B 可在单张 24G 运行；显存充足时可直接使用 bf16 | [QWENIMAGE.md](QWENIMAGE.md) |
 
 对于超出显存的模型（如 20B 的 Qwen-Image），沿用 Forge 内置的量化加载路径：提供 fp8 或 gguf 单文件即可，加载时 Forge 会将 `Linear` 替换为对应的量化算子。因此量化版本能够运行，即意味着在更大显存上以 bf16 加载同样可行——两者走的是同一条路径，仅由权重 dtype 自动区分。

@@ -31,7 +31,7 @@ possible_models = [StableDiffusion, StableDiffusion2, StableDiffusionXLRefiner, 
 # AutoencoderKLWan, Qwen3/Qwen2.5-VL, ...). Import them defensively so an install with older
 # dependencies still boots and the core models keep working; an architecture whose deps are
 # missing is simply unavailable until the environment is upgraded.
-for _eng_mod, _eng_cls in (("anima", "Anima"), ("zimage", "ZImage"), ("qwenimage", "QwenImage")):
+for _eng_mod, _eng_cls in (("anima", "Anima"), ("zimage", "ZImage"), ("qwenimage", "QwenImage"), ("krea2", "Krea2")):
     try:
         _eng = importlib.import_module(f"backend.diffusion_engine.{_eng_mod}")
         possible_models.append(getattr(_eng, _eng_cls))
@@ -120,6 +120,12 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
             load_state_dict(model, state_dict, log_name=cls_name, ignore_errors=['transformer.encoder.embed_tokens.weight', 'logit_scale'])
 
             return model
+        if cls_name == 'Krea2Transformer2DModel':
+            # Krea 2 builds + quantizes itself for the device (int8 W8A8 on sm80+); it does not go
+            # through Forge's generic storage-dtype / operations path below.
+            assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have model state dict!'
+            from backend.nn.krea2 import load_krea2_transformer
+            return load_krea2_transformer(guess, state_dict)
         if cls_name in ['UNet2DConditionModel', 'FluxTransformer2DModel', 'SD3Transformer2DModel', 'ChromaTransformer2DModel', 'AnimaTransformer2DModel', 'ZImageTransformer2DModel', 'QwenImageTransformer2DModel']:
             assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have model state dict!'
 
@@ -528,6 +534,16 @@ if not chroma_is_in_huggingface_guess:
         unet_remove_config = ['guidance_embed']
 @torch.inference_mode()
 def forge_loader(sd, additional_state_dicts=None):
+    # Krea 2: read the device-ready quantized copy instead of the 26 GB bf16 file when cached.
+    from backend.nn import krea2_cache
+    krea2_cache.CURRENT_SOURCE = None
+    if isinstance(sd, str) and krea2_cache.enabled() and krea2_cache.is_krea2_checkpoint(sd):
+        from backend.nn.krea2 import dit_cache_tag
+        krea2_cache.CURRENT_SOURCE = sd
+        cached = krea2_cache.lookup(sd, dit_cache_tag())
+        if cached:
+            print(f'[Krea2] loading quantized cache {cached}')
+            sd = cached
     try:
         state_dicts, estimated_config = split_state_dict(sd, additional_state_dicts=additional_state_dicts)
     except:

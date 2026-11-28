@@ -140,6 +140,32 @@ Forge ops — reuse Forge's built-in quantization path:
   is often the identity), so no key conversion is needed — verify with a 0-missing/0-unexpected
   `load_state_dict` against your `IntegratedX`.
 
+## Step 7.6 — Making a big DiT fast (Krea 2 worked example: `KREA2.md`, `backend/nn/krea2_*.py`)
+- **Measure before choosing a quant format.** On GeForce cards int8 tensor cores run at full rate
+  with int32 accumulation, fp8 accumulates in fp32 at half rate: int8 W8A8 was ~3.4x bf16 on a 4090
+  (fp8 only ~2x) and ~3.1x on a 3090 (no fp8 at all). Write the GEMM in Triton with the dequant
+  (`acc * s_x[m] * s_w[n]`) in the epilogue; cuBLAS `_int_mm` + a separate int32 rescale pass loses
+  most of the gain.
+- **Activation outliers decide quality, not weights.** Diagnose with a teacher-forced per-step error
+  on the reference trajectory (feed the reference's x_t to every variant) — single probes on pure
+  noise hide it. Weight-only int8 was ~1%, per-token int8 activations ~4% (SwiGLU output has 40-200x
+  channel outliers). A 128-block Hadamard rotation of activations + weights (exact identity) brought
+  it to ~1.5% at almost no cost; group-wise activation scales were as accurate but halved Triton GEMM
+  throughput; SmoothQuant with large alpha overfit its calibration.
+- **Distilled few-step models are chaotic:** ~1.5% per-step error still lands on a different (equally
+  good) sample for the same seed. Decide with images, keep a seed-faithful fallback mode.
+- **Eager elementwise ops can be ~45% of a block** once GEMMs are int8; fuse norm+modulation+quantize,
+  qk-norm+rope, gate/SwiGLU+quantize, and use in-place gated residuals.
+- **Things that don't depend on t** (text fusion/adapters) should run once per prompt, not per step;
+  drop masked padding instead of masking attention so flash/int8 kernels apply.
+- **Single-image causal 3D VAEs**: causal 3D convs on T=1 are 2D convs with the last temporal kernel
+  slice; decode without the frame cache — bit-identical, faster, 1/3 the memory.
+- **LoRA on quantized weights**: apply online as low-rank side GEMMs (Forge `forge_online_loras`)
+  instead of merge + re-quantize; keep `weight` a Parameter so Forge's key matching still works.
+- **Cold-start**: cache the device-ready quantized weights on fast local disk, persist Triton autotune
+  results per GPU, and mark token-count arguments `do_not_specialize` (else every prompt length
+  divisible by 16 recompiles).
+
 ## Step 8 — Debug native generation with stage prints, then remove them
 The standalone port is your oracle. If the native image is black/NaN/mush, gate temporary
 prints behind an env var and compare the native `(x_in std, timestep, context std, latent

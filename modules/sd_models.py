@@ -419,6 +419,7 @@ model_memory_cache = collections.OrderedDict()
 
 _ARCH_CACHE_LIMITS = {
     'anima': 1,
+    'krea2': 1,   # ~18 GB in RAM (int8 DiT + int8 text encoder); rebuilding from bf16 costs ~30 s
 }
 _DEFAULT_ARCH_CACHE = 1  # future non-legacy DiT archs (costly to rebuild)
 
@@ -427,6 +428,8 @@ def _arch_key(sd_model):
     """Coarse architecture key for the cache policy (is_* flags live on the engine)."""
     if getattr(sd_model, 'is_anima', False):
         return 'anima'
+    if getattr(sd_model, 'is_krea2', False):
+        return 'krea2'
     if any(getattr(sd_model, f, False) for f in ('is_sd1', 'is_sd2', 'is_sdxl', 'is_sd3')):
         return 'legacy'  # fast to reload from disk -> not worth caching
     return type(sd_model).__name__.lower()
@@ -457,9 +460,66 @@ def _release_ram_to_os():
             pass
 
 
+def _engine_ram_bytes(sd_model):
+    """Host RAM held by a (cached, offloaded) engine: every CPU tensor reachable from its modules,
+    de-duplicated by storage. Memoized on the engine - sizes don't change while it sits in cache."""
+    cached = getattr(sd_model, '_ram_cache_bytes', None)
+    if cached is not None:
+        return cached
+    modules = []
+
+    def add(obj):
+        if isinstance(obj, torch.nn.Module):
+            modules.append(obj)
+        elif obj is not None and isinstance(getattr(obj, 'model', None), torch.nn.Module):
+            modules.append(obj.model)  # ModelPatcher-like
+
+    for v in list(vars(sd_model).values()):
+        add(v)
+    fo = getattr(sd_model, 'forge_objects', None)
+    if fo is not None:
+        for name in ('unet', 'clip', 'vae', 'clipvision'):
+            obj = getattr(fo, name, None)
+            add(obj)
+            for sub in ('cond_stage_model', 'first_stage_model'):
+                add(getattr(obj, sub, None))
+    seen, total = set(), 0
+    for m in modules:
+        for t in list(m.parameters()) + list(m.buffers()):
+            if t is None or t.device.type != 'cpu':
+                continue
+            try:
+                key = t.untyped_storage().data_ptr()
+                size = t.untyped_storage().nbytes()
+            except Exception:
+                key, size = id(t), t.numel() * t.element_size()
+            if key in seen:
+                continue
+            seen.add(key)
+            total += size
+    sd_model._ram_cache_bytes = total
+    return total
+
+
+def _cache_ram_budget():
+    """Total RAM the engine cache may hold (bytes). opts.sd_model_cache_ram_gb > 0 pins it;
+    0 = auto: 45% of physical RAM (leaves room for the active model + one cold load)."""
+    gb = float(getattr(opts, 'sd_model_cache_ram_gb', 0) or 0)
+    if gb > 0:
+        return int(gb * 1024 ** 3)
+    try:
+        import psutil
+        return int(psutil.virtual_memory().total * 0.45)
+    except Exception:
+        return 32 * 1024 ** 3
+
+
 def _evict_over_capacity():
-    """Drop cached models beyond each architecture's per-arch limit, LRU within an arch (OrderedDict
-    keeps insertion order: oldest first, newest last). Returns True if anything was dropped."""
+    """Drop cached models beyond each architecture's per-arch count limit (LRU within an arch;
+    OrderedDict keeps insertion order: oldest first, newest last), then drop the least recently
+    used models across all archs until the cache fits the total RAM budget - engines differ by
+    10x in size (SDXL ~7 GB vs Krea 2 ~18 GB), so a count alone can't bound memory.
+    Returns True if anything was dropped."""
     seen = collections.Counter()
     evicted = False
     for h in reversed(list(model_memory_cache.keys())):  # newest -> oldest
@@ -470,6 +530,32 @@ def _evict_over_capacity():
             del model_memory_cache[h]
             print(f'Model evicted from RAM cache ({key}): {h}')
             evicted = True
+    budget = _cache_ram_budget()
+    total = sum(_engine_ram_bytes(m) for m in model_memory_cache.values())
+    while model_memory_cache and total > budget:
+        h, m = next(iter(model_memory_cache.items()))  # oldest
+        total -= _engine_ram_bytes(m)
+        del model_memory_cache[h]
+        print(f'Model evicted from RAM cache (RAM budget {budget / 1024 ** 3:.0f} GB): {h}')
+        evicted = True
+    return evicted
+
+
+def _make_room_for_cold_load(checkpoint_info):
+    """Before building an engine from disk, drop LRU cached engines until free RAM covers the
+    transient load (~checkpoint size + text encoder) with a margin, instead of swapping/OOMing."""
+    try:
+        import psutil
+        need = os.path.getsize(checkpoint_info.filename) * 1.3 + 6 * 1024 ** 3
+    except Exception:
+        return False
+    evicted = False
+    while model_memory_cache and psutil.virtual_memory().available < need:
+        h, _ = model_memory_cache.popitem(last=False)
+        print(f'Model evicted from RAM cache (making room to load {os.path.basename(checkpoint_info.filename)}): {h}')
+        evicted = True
+        gc.collect()
+        _release_ram_to_os()
     return evicted
 
 
@@ -585,6 +671,7 @@ def forge_model_reload():
         print(f'Model reused from RAM cache: {checkpoint_info.filename}')
         timer.record("reuse model from cache")
     else:
+        _make_room_for_cold_load(checkpoint_info)
         state_dict = checkpoint_info.filename
         additional_state_dicts = model_data.forge_loading_parameters.get('additional_modules', [])
         timer.record("cache state dict")

@@ -648,7 +648,10 @@ def load_models_gpu(models, memory_required=0, hard_memory_preservation=0):
     total_memory_required = {}
     for loaded_model in models_to_load:
         loaded_model.compute_inclusive_exclusive_memory()
-        total_memory_required[loaded_model.device] = total_memory_required.get(loaded_model.device, 0) + loaded_model.exclusive_memory + loaded_model.inclusive_memory * 0.25
+        # headroom for weights that are already on the device (patching / LoRA work); models whose
+        # LoRAs are applied online (no weight re-patching, e.g. Krea 2) can ask for less
+        reserve = getattr(loaded_model.model.model, 'resident_reserve_ratio', 0.25)
+        total_memory_required[loaded_model.device] = total_memory_required.get(loaded_model.device, 0) + loaded_model.exclusive_memory + loaded_model.inclusive_memory * reserve
 
     for device in total_memory_required:
         if device != torch.device("cpu"):

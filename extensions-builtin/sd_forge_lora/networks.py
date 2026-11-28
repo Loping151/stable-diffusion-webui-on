@@ -110,6 +110,11 @@ def load_networks(names, te_multipliers=None, unet_multipliers=None, dyn_dims=No
     if current_sd.forge_objects.unet.model.storage_dtype in [torch.float32, torch.float16, torch.bfloat16]:
         online_mode = False
 
+    # Krea 2 keeps int8 weights and applies LoRA as low-rank side GEMMs: always online (instant
+    # LoRA switching, no re-quantization of the base weights).
+    if getattr(current_sd, 'is_krea2', False):
+        online_mode = True
+
     compiled_lora_targets = []
     for a, b, c in zip(networks_on_disk, unet_multipliers, te_multipliers):
         compiled_lora_targets.append([a.filename, b, c, online_mode])

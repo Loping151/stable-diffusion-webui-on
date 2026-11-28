@@ -171,6 +171,7 @@ options_templates.update(options_section(('training', "Training", "training"), {
 
 options_templates.update(options_section(('sd', "Stable Diffusion", "sd"), {
     "sd_model_checkpoint": OptionInfo(None, "(Managed by Forge)", gr.State, infotext="Model"),
+    "sd_model_cache_ram_gb": OptionInfo(0, "RAM budget for the checkpoint engine cache (GB)", gr.Number).info("0 = auto (45% of system RAM). Cached engines beyond this total are evicted least-recently-used first, on top of the per-architecture count limits; before a cold load from disk, cached engines are also dropped until free RAM covers the new checkpoint"),
     "sd_checkpoints_limit": OptionInfo(1, "Maximum number of checkpoints loaded at the same time", gr.Slider, {"minimum": 1, "maximum": 10, "step": 1}).info("the RAM engine cache is per-architecture now (see _ARCH_CACHE_LIMITS in sd_models.py): fast legacy SD/SDXL checkpoints aren't cached, heavier engines like Anima keep 1 — this slider no longer drives it"),
     "sd_checkpoints_keep_in_cpu": OptionInfo(True, "Only keep one model on device").info("will keep models other than the currently used one in RAM rather than VRAM"),
     "sd_checkpoint_cache": OptionInfo(0, "Checkpoints to cache in RAM", gr.Slider, {"minimum": 0, "maximum": 10, "step": 1}).info("obsolete; set to 0 and use the two settings above instead"),
@@ -305,6 +306,10 @@ options_templates.update(options_section(('anima_turbo', "Anima Turbo", "sd"), {
     "anima_turbo_weight": OptionInfo(0.8, "Turbo LoRA weight", gr.Slider, {"minimum": 0.1, "maximum": 1.2, "step": 0.05}).info("lower = more variety / less 'slop'; 0.8 keeps detail, 1.0 is flatter"),
     "anima_turbo_steps": OptionInfo(12, "Turbo steps", gr.Slider, {"minimum": 4, "maximum": 20, "step": 1}),
     "anima_turbo_cfg": OptionInfo(2.0, "Turbo CFG scale", gr.Slider, {"minimum": 1.0, "maximum": 4.0, "step": 0.5}).info("distilled LoRA is tuned for CFG 1, but CFG 1 disables the negative prompt entirely (no watermark/quality suppression); 2 keeps most of the speedup while restoring negatives"),
+}))
+
+options_templates.update(options_section(('krea2', "Krea 2", "sd"), {
+    "krea2_schedule": OptionInfo("auto", "Krea 2 sampling schedule", gr.Radio, {"choices": ["auto", "turbo", "raw"]}).info("turbo = constant time-shift 1.15 (distilled 8-step checkpoints: use 8 steps, CFG 1, Euler + Simple); raw = resolution-dependent shift (base model: ~28-52 steps, CFG ~4.5-5.5); auto = raw only if the checkpoint file name contains 'raw'"),
 }))
 
 options_templates.update(options_section(('ui_prompt_editing', "Prompt editing", "ui"), {

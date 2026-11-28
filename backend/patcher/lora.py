@@ -43,6 +43,14 @@ def model_lora_keys_clip(model, key_map={}):
 def model_lora_keys_unet(model, key_map={}):
     model_keys, key_maps = get_function('model_lora_keys_unet')(model, key_map)
 
+    # Architectures whose community LoRAs use other module names (e.g. Krea 2: diffusers/PEFT
+    # `transformer.transformer_blocks.N.attn.to_q` vs checkpoint `blocks.N.attn.wq`) expose a
+    # `lora_key_aliases()` map on the diffusion model; only adds lookup entries.
+    dm = getattr(model, 'diffusion_model', None)
+    if dm is not None and hasattr(dm, 'lora_key_aliases'):
+        for k, v in dm.lora_key_aliases(prefix='diffusion_model.').items():
+            key_maps.setdefault(k, v)
+
     # TODO: OFT
 
     return key_maps
