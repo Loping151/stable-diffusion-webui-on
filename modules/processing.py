@@ -1,4 +1,5 @@
 from __future__ import annotations
+import gc
 import json
 import logging
 import math
@@ -905,6 +906,11 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
     else:
         assert p.prompt is not None
 
+    # Earlier requests leave CUDA tensors that only reference cycles keep alive (conditioning, hires
+    # latents, the frames of a request that died with OOM, even offloaded model weights). Python's full
+    # GC rarely runs in a process this large, so free them before this request allocates: otherwise one
+    # OOM makes every following request OOM too.
+    gc.collect()
     devices.torch_gc()
 
     seed = get_fixed_seed(p.seed)
