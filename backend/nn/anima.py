@@ -272,8 +272,12 @@ class AnimaNet(nn.Module):
         if x.dim() == 4:                       # [B,C,H,W] -> [B,C,1,H,W]
             x = x.unsqueeze(2)
             squeeze_out = True
-        B, C, T, H, W = x.shape
         p = self.patch
+        H0, W0 = x.shape[-2:]
+        ph, pw = (-H0) % p, (-W0) % p           # sizes that aren't a multiple of 16 px
+        if ph or pw:
+            x = F.pad(x.squeeze(2), (0, pw, 0, ph), mode="replicate").unsqueeze(2)
+        B, C, T, H, W = x.shape
         if self.concat_padding_mask:
             pad = torch.zeros(B, 1, T, H, W, device=x.device, dtype=x.dtype)
             x = torch.cat([x, pad], dim=1)
@@ -293,7 +297,7 @@ class AnimaNet(nn.Module):
         h = self.final_layer(h, emb, adaln_lora[..., : 2 * self.dim])
         oc = self.out_channels
         h = h.view(B, Hp, Wp, p, p, oc).permute(0, 5, 1, 3, 2, 4).reshape(B, oc, Hp * p, Wp * p)
-        out = h.unsqueeze(2)                   # [B,oc,1,H,W]
+        out = h[:, :, :H0, :W0].unsqueeze(2)   # [B,oc,1,H,W]
         if squeeze_out:
             out = out.squeeze(2)
         return out

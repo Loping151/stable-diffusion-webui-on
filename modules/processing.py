@@ -842,6 +842,12 @@ def process_images(p: StableDiffusionProcessing) -> Processed:
         with profiling.Profiler():
             res = process_images_inner(p)
 
+    except Exception:
+        # A failed request leaves its model on the GPU; the next LoRA change drops that patcher from
+        # current_loaded_models without moving the weights, and nothing can free them afterwards.
+        memory_management.unload_all_models()
+        raise
+
     finally:
         # restore original options
         if p.override_settings_restore_afterwards:

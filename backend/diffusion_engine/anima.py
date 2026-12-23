@@ -1,5 +1,6 @@
 import os
 import glob
+import logging
 import torch
 
 # Inject the Anima architecture into the git-ignored huggingface_guess vendor copy before we
@@ -214,5 +215,22 @@ class Anima(ForgeDiffusionEngine):
         z = x.to(self.device, torch.float32).unsqueeze(2)          # [B,16,1,H,W]
         m, s = self._lat_stats(z.device, z.dtype)
         lat = z * s + m
-        img = self.wan_vae.decode(lat).sample                      # [B,3,1,H*8,W*8]
+        try:
+            img = self._wan_decode(lat)
+        except torch.cuda.OutOfMemoryError:
+            img = None
+        if img is None:  # retry outside the except block: its traceback keeps the failed decode's tensors alive
+            logging.warning("[Anima] VAE decode OOM; retrying tiled")
+            memory_management.soft_empty_cache(force=True)
+            self.wan_vae.enable_tiling()
+            try:
+                img = self._wan_decode(lat)
+            finally:
+                self.wan_vae.disable_tiling()
         return img.squeeze(2).to(x)
+
+    def _wan_decode(self, lat):
+        try:
+            return self.wan_vae.decode(lat).sample                 # [B,3,1,H*8,W*8]
+        finally:
+            self.wan_vae.clear_cache()  # diffusers only clears on success; after an OOM it would pin several GB
