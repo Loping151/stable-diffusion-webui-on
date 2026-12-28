@@ -1,6 +1,7 @@
 import os
 import re
 import glob
+import hashlib
 import logging
 
 import torch
@@ -17,6 +18,7 @@ from backend.patcher.base import ModelPatcher
 from backend.modules.k_prediction import PredictionFlux
 from backend import memory_management
 from backend.nn import krea2_quant as kq
+from backend.nn import krea2_vision
 from backend.nn.krea2 import K2Linear, KREA2_TXT_FEATURES
 
 
@@ -291,6 +293,9 @@ class Krea2(ForgeDiffusionEngine):
         self.te_patcher = ModelPatcher(self.qwen, load_device=self.device,
                                        offload_device=memory_management.text_encoder_offload_device())
 
+        self.vision_tower = None         # loaded by the first describe_image, False = no weights for it
+        self._descriptions = {}
+
         # --- Qwen-Image VAE (== Wan2.1 VAE layout) ---------------------------------------------
         vae_path = _find("KREA2_VAE",
                          [os.path.join(KREA2_ASSETS, "vae"), KREA2_ASSETS, os.path.join(_MODELS, "anima", "vae"),
@@ -339,6 +344,27 @@ class Krea2(ForgeDiffusionEngine):
             padded[: h.shape[0]] = h[:K2_MAX_TEXT]
             outs.append(padded.unsqueeze(0))
         return torch.cat(outs, dim=0)        # [B, 512, 30720] zero-padded; the DiT trims padding
+
+    @torch.inference_mode()
+    def describe_image(self, image):
+        """What img2img adds to its prompts about the source (see krea2_vision); image [3, H, W] in [-1, 1]."""
+        if self.vision_tower is None:
+            sd = krea2_vision.load_vision_state_dict(find_text_encoder())
+            self.vision_tower = krea2_vision.build_vision_tower(_dequant_scaled_fp8(sd), self.te_dtype) if sd else False
+            if not sd:
+                logging.warning("[Krea2] the text encoder file has no vision weights; img2img uses the prompt alone")
+        if not self.vision_tower:
+            return ""
+        key = hashlib.sha1(image.float().cpu().numpy().tobytes()).hexdigest()
+        if key not in self._descriptions:
+            memory_management.load_models_gpu([self.te_patcher], memory_required=2 * 1024 ** 3)
+            self.vision_tower.to(self.device)
+            try:
+                text = krea2_vision.describe(self.qwen, self.vision_tower, self.tokenizer, image.to(self.device))
+            finally:
+                self.vision_tower.to("cpu")   # 0.8 GB; staying resident would push the encoder or VAE out
+            self._descriptions = dict([*self._descriptions.items(), (key, text)][-16:])
+        return self._descriptions[key]
 
     @torch.inference_mode()
     def get_prompt_lengths_on_ui(self, prompt):

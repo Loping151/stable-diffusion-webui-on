@@ -489,7 +489,14 @@ class StableDiffusionProcessing:
         return cache[1]
 
     def setup_conds(self):
-        prompts = prompt_parser.SdConditioning(self.prompts, width=self.width, height=self.height, distilled_cfg_scale=self.distilled_cfg_scale)
+        prompts = self.prompts
+        if getattr(self, 'krea2_init_image', None) is not None:
+            described = self.sd_model.describe_image(self.krea2_init_image)
+            if described:
+                prompts = [f'{x}. {described}' for x in prompts]
+                self.extra_generation_params['Krea2 image description'] = described
+
+        prompts = prompt_parser.SdConditioning(prompts, width=self.width, height=self.height, distilled_cfg_scale=self.distilled_cfg_scale)
         negative_prompts = prompt_parser.SdConditioning(self.negative_prompts, width=self.width, height=self.height, is_negative_prompt=True, distilled_cfg_scale=self.distilled_cfg_scale)
 
         sampler_config = sd_samplers.find_sampler_config(self.sampler_name)
@@ -1905,6 +1912,11 @@ class StableDiffusionProcessingImg2Img(StableDiffusionProcessing):
                 self.extra_generation_params["Masked content"] = 'latent nothing'
 
         self.image_conditioning = self.img2img_image_conditioning(image * 2 - 1, self.init_latent, image_mask, self.mask_round)
+
+        # up to 0.35 the picture is still readable in the noise; an inpainting prompt is about the hole, not the picture
+        if getattr(self.sd_model, 'is_krea2', False) and opts.krea2_img2img_describe \
+                and self.denoising_strength > 0.35 and image_mask is None and len(imgs) == 1:
+            self.krea2_init_image = image[0] * 2 - 1
 
     def sample(self, conditioning, unconditional_conditioning, seeds, subseeds, subseed_strength, prompts):
         x = self.rng.next()

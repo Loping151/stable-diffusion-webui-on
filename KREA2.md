@@ -44,6 +44,13 @@ the best quality at the same speed).
   fp8 LoRA files are fine. LoRAs are applied *online* as low-rank side GEMMs: switching is instant
   and the int8 base weights are never re-quantized (~+0.4 s/image on a 3090, ~+0.3 s on a 4090);
   LoKr/LoHa/DoRA patches fall back to merge + re-quantize.
+* **img2img describes its source** (`backend/nn/krea2_vision.py`, Settings -> *Krea 2*, on by default). With
+  the Turbo shift, denoising 0.6 starts from ~84% noise: only colour blobs of the source survive, and a prompt
+  that does not mention what they are gets them repainted as something else (misplaced eyes, second faces). The
+  text encoder is a full Qwen3-VL-4B, so it first looks at the source and appends its framing, poses, props,
+  background and lighting to the prompt - not hair, clothes or names, which stay up to the prompt. About 5 s per
+  new source image on a 3090, cached afterwards. Not used for denoising <= 0.35, inpainting, or encoder files
+  without the `visual.*` weights. The text is saved in the image parameters as `Krea2 image description`.
 
 ## Speed
 

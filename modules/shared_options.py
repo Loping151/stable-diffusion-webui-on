@@ -310,6 +310,7 @@ options_templates.update(options_section(('anima_turbo', "Anima Turbo", "sd"), {
 
 options_templates.update(options_section(('krea2', "Krea 2", "sd"), {
     "krea2_schedule": OptionInfo("auto", "Krea 2 sampling schedule", gr.Radio, {"choices": ["auto", "turbo", "raw"]}).info("turbo = constant time-shift 1.15 (distilled 8-step checkpoints: use 8 steps, CFG 1, Euler + Simple); raw = resolution-dependent shift (base model: ~28-52 steps, CFG ~4.5-5.5); auto = raw only if the checkpoint file name contains 'raw'"),
+    "krea2_img2img_describe": OptionInfo(True, "Krea 2 img2img: describe the source image in the prompt").info("the text encoder looks at the image and appends its poses, framing and background to the prompt; without it usual denoising strengths often misread the picture; adds a few seconds per new image, not used for inpainting"),
 }))
 
 options_templates.update(options_section(('ui_prompt_editing', "Prompt editing", "ui"), {
