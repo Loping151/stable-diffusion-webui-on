@@ -177,7 +177,8 @@ class Anima(ForgeDiffusionEngine):
                     fallback = self.qwen_tok.pad_token_id or 0
                 qids = torch.tensor([[fallback]], device=dev, dtype=torch.long)
             qh = self.qwen(input_ids=qids).last_hidden_state.to(dt)
-            t5 = self.t5_tok(p, return_tensors="pt").input_ids.to(dev)
+            # the adapter only knows 512 positions; cutting its output instead of its input ruins the picture
+            t5 = self.t5_tok(p, return_tensors="pt", truncation=True, max_length=512).input_ids.to(dev)
             c = self.adapter(t5, qh)
             if c.shape[1] < 512:
                 c = torch.nn.functional.pad(c, (0, 0, 0, 512 - c.shape[1]))
