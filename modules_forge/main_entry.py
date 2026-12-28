@@ -224,6 +224,9 @@ def refresh_model_loading_parameters():
 
     unet_storage_dtype, lora_fp16 = forge_unet_storage_dtype_options.get(shared.opts.forge_unet_storage_dtype, (None, False))
 
+    # LoRAs already patched into the loaded model follow the old mode: drop it from the GPU
+    if dynamic_args.get('online_lora', lora_fp16) != lora_fp16:
+        processing.need_global_unload = True
     dynamic_args['online_lora'] = lora_fp16
 
     model_data.forge_loading_parameters = dict(
@@ -234,7 +237,6 @@ def refresh_model_loading_parameters():
 
     print(f'Model selected: {model_data.forge_loading_parameters}')
     print(f'Using online LoRAs in FP16: {lora_fp16}')
-    processing.need_global_unload = True
 
     return
 

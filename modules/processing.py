@@ -797,6 +797,9 @@ def create_infotext(p, all_prompts, all_seeds, all_subseeds, comments=None, iter
     return f"{prompt_text}{negative_prompt_text}\n{generation_params_text}".strip()
 
 
+# Set when the loaded model itself must leave the GPU (memory settings, online LoRA mode). Not for a
+# checkpoint/module change: forge_model_reload() compares those with what is loaded, so selecting another
+# checkpoint and back (API override_settings, restored after each request) keeps the model on the GPU.
 need_global_unload = False
 
 def manage_model_and_prompt_cache(p: StableDiffusionProcessing):
@@ -807,7 +810,7 @@ def manage_model_and_prompt_cache(p: StableDiffusionProcessing):
     if need_global_unload and not just_reloaded:
         memory_management.unload_all_models()
 
-    if need_global_unload:
+    if need_global_unload or just_reloaded:
         p.clear_prompt_cache()
 
     need_global_unload = False
