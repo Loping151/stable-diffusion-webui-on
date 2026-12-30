@@ -313,6 +313,13 @@ options_templates.update(options_section(('krea2', "Krea 2", "sd"), {
     "krea2_img2img_describe": OptionInfo(True, "Krea 2 img2img: describe the source image in the prompt").info("the text encoder looks at the image and appends its poses, framing and background to the prompt; without it usual denoising strengths often misread the picture; adds a few seconds per new image, not used for inpainting"),
 }))
 
+options_templates.update(options_section(('moss', "MOSS-Image", "sd"), {
+    "moss_turbo": OptionInfo("auto", "MOSS-Image turbo", gr.Radio, {"choices": ["auto", "off"]}).info("auto = merge the step-distillation LoRA below into the checkpoint at load (use 8 steps, CFG 1, Euler + Simple), except for files whose name says they are already distilled (turbo / dmd / 8step ...); off = the undistilled model (~50 steps, CFG 3). Changing it reloads the model"),
+    "moss_turbo_lora": OptionInfo("", "MOSS-Image turbo LoRA name").info("filename without .safetensors in models/moss/turbo or models/Lora; empty = the first file in models/moss/turbo"),
+    "moss_turbo_weight": OptionInfo(0.7, "MOSS-Image turbo LoRA weight", gr.Slider, {"minimum": 0.1, "maximum": 1.2, "step": 0.05}),
+    "moss_img2img_describe": OptionInfo(True, "MOSS-Image img2img: describe the source image in the prompt").info("as for Krea 2: the text encoder looks at the image and appends its poses, framing and background to the prompt; adds a few seconds per new image, not used for inpainting"),
+}))
+
 options_templates.update(options_section(('ui_prompt_editing', "Prompt editing", "ui"), {
     "keyedit_precision_attention": OptionInfo(0.1, "Precision for (attention:1.1) when editing the prompt with Ctrl+up/down", gr.Slider, {"minimum": 0.01, "maximum": 0.2, "step": 0.001}),
     "keyedit_precision_extra": OptionInfo(0.05, "Precision for <extra networks:0.9> when editing the prompt with Ctrl+up/down", gr.Slider, {"minimum": 0.01, "maximum": 0.2, "step": 0.001}),

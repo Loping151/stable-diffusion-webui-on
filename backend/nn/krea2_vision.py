@@ -115,7 +115,9 @@ def generate(qwen, tower, tokenizer, image, instruction, max_new_tokens=MAX_NEW_
 def describe(qwen, tower, tokenizer, image):
     """One line about the staging of ``image``, free of prompt syntax (quotes would be painted as text)."""
     text = generate(qwen, tower, tokenizer, image, INSTRUCTION)
-    if REFUSAL.match(text):
-        return ""
+    return "" if REFUSAL.match(text) else tidy(text)
+
+
+def tidy(text):
     text = re.sub(r'[\[\](){}<>|\\"“”*#]', "", text)
     return re.sub(r"\s+", " ", re.sub(r"\b(AND|BREAK)\b", lambda m: m[0].lower(), text)).strip()

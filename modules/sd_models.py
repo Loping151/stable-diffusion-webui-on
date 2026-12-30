@@ -22,6 +22,7 @@ import numpy as np
 from backend.loader import forge_loader
 from backend import memory_management
 from backend.args import dynamic_args
+from backend.nn import moss
 from backend.utils import load_torch_file
 
 
@@ -420,6 +421,7 @@ model_memory_cache = collections.OrderedDict()
 _ARCH_CACHE_LIMITS = {
     'anima': 1,
     'krea2': 1,   # ~18 GB in RAM (int8 DiT + int8 text encoder); rebuilding from bf16 costs ~30 s
+    'moss': 1,    # ~5 GB (int8 DiT + VAE); the ~9 GB text encoder is shared with the active MOSS engine
 }
 _DEFAULT_ARCH_CACHE = 1  # future non-legacy DiT archs (costly to rebuild)
 
@@ -430,6 +432,8 @@ def _arch_key(sd_model):
         return 'anima'
     if getattr(sd_model, 'is_krea2', False):
         return 'krea2'
+    if getattr(sd_model, 'is_moss', False):
+        return 'moss'
     if any(getattr(sd_model, f, False) for f in ('is_sd1', 'is_sd2', 'is_sdxl', 'is_sd3')):
         return 'legacy'  # fast to reload from disk -> not worth caching
     return type(sd_model).__name__.lower()
@@ -632,6 +636,9 @@ def apply_token_merging(sd_model, token_merging_ratio):
 @torch.inference_mode()
 def forge_model_reload():
     current_hash = str(model_data.forge_loading_parameters)
+    info = model_data.forge_loading_parameters.get('checkpoint_info')
+    if info is not None and moss.is_moss_checkpoint(info.filename):
+        current_hash += moss.variant(info.filename)  # the turbo LoRA merged at load is a setting
 
     if model_data.forge_hash == current_hash:
         return model_data.sd_model, False

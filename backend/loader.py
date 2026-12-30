@@ -31,7 +31,8 @@ possible_models = [StableDiffusion, StableDiffusion2, StableDiffusionXLRefiner, 
 # AutoencoderKLWan, Qwen3/Qwen2.5-VL, ...). Import them defensively so an install with older
 # dependencies still boots and the core models keep working; an architecture whose deps are
 # missing is simply unavailable until the environment is upgraded.
-for _eng_mod, _eng_cls in (("anima", "Anima"), ("zimage", "ZImage"), ("qwenimage", "QwenImage"), ("krea2", "Krea2")):
+for _eng_mod, _eng_cls in (("anima", "Anima"), ("zimage", "ZImage"), ("qwenimage", "QwenImage"), ("krea2", "Krea2"),
+                          ("moss", "MOSSImage")):
     try:
         _eng = importlib.import_module(f"backend.diffusion_engine.{_eng_mod}")
         possible_models.append(getattr(_eng, _eng_cls))
@@ -126,6 +127,11 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
             assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have model state dict!'
             from backend.nn.krea2 import load_krea2_transformer
             return load_krea2_transformer(guess, state_dict)
+        if cls_name == 'MOSSImageTransformer':
+            # same as Krea 2: quantizes itself for the device
+            assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have model state dict!'
+            from backend.nn.moss import load_moss_transformer
+            return load_moss_transformer(guess, state_dict)
         if cls_name in ['UNet2DConditionModel', 'FluxTransformer2DModel', 'SD3Transformer2DModel', 'ChromaTransformer2DModel', 'AnimaTransformer2DModel', 'ZImageTransformer2DModel', 'QwenImageTransformer2DModel']:
             assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have model state dict!'
 
@@ -543,6 +549,14 @@ def forge_loader(sd, additional_state_dicts=None):
         cached = krea2_cache.lookup(sd, dit_cache_tag())
         if cached:
             print(f'[Krea2] loading quantized cache {cached}')
+            sd = cached
+    # MOSS-Image: same, keyed by the turbo LoRA merged into the weights as well.
+    from backend.nn import moss
+    moss.CURRENT_SOURCE = sd if moss.is_moss_checkpoint(sd) else None
+    if moss.CURRENT_SOURCE and krea2_cache.enabled():
+        cached = krea2_cache.lookup(sd, moss.cache_tag(sd))
+        if cached:
+            print(f'[MOSS] loading quantized cache {cached}')
             sd = cached
     try:
         state_dicts, estimated_config = split_state_dict(sd, additional_state_dicts=additional_state_dicts)

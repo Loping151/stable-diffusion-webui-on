@@ -1,0 +1,8 @@
+{
+  "_class_name": "MOSSImagePipeline",
+  "_diffusers_version": "0.38.0",
+  "transformer": [
+    "diffusers",
+    "MOSSImageTransformer"
+  ]
+}

@@ -11,6 +11,7 @@ from modules import shared, sd_models, errors, scripts
 from backend.utils import load_torch_file
 from backend.patcher.lora import model_lora_keys_clip, model_lora_keys_unet, load_lora
 from backend.nn.anima_lora import remap_lora as remap_anima_lora
+from backend.nn.moss_lora import remap_lora as remap_moss_lora
 
 
 def load_lora_for_models(model, clip, lora, strength_model, strength_clip, filename='default', online_mode=False):
@@ -23,6 +24,11 @@ def load_lora_for_models(model, clip, lora, strength_model, strength_clip, filen
     lora, anima_remapped = remap_anima_lora(lora, model.model if model is not None else None)
     if anima_remapped > 0:
         print(f'[LORA] Remapped {anima_remapped} Anima block keys for the expanded DiT: {filename}')
+
+    # MOSS-Image LoRAs trained on the fused layout: one qkv matrix per block -> q, k, v
+    lora, moss_split = remap_moss_lora(lora, model.model if model is not None else None)
+    if moss_split > 0:
+        print(f'[LORA] Split the fused qkv of {moss_split} MOSS-Image blocks: {filename}')
 
     lora_unmatch = lora
     lora_unet, lora_unmatch = load_lora(lora_unmatch, unet_keys)
@@ -110,9 +116,9 @@ def load_networks(names, te_multipliers=None, unet_multipliers=None, dyn_dims=No
     if current_sd.forge_objects.unet.model.storage_dtype in [torch.float32, torch.float16, torch.bfloat16]:
         online_mode = False
 
-    # Krea 2 keeps int8 weights and applies LoRA as low-rank side GEMMs: always online (instant
+    # Krea 2 and MOSS-Image keep int8 weights and apply LoRA as low-rank side GEMMs: always online (instant
     # LoRA switching, no re-quantization of the base weights).
-    if getattr(current_sd, 'is_krea2', False):
+    if getattr(current_sd, 'is_krea2', False) or getattr(current_sd, 'is_moss', False):
         online_mode = True
 
     compiled_lora_targets = []

@@ -490,11 +490,11 @@ class StableDiffusionProcessing:
 
     def setup_conds(self):
         prompts = self.prompts
-        if getattr(self, 'krea2_init_image', None) is not None:
-            described = self.sd_model.describe_image(self.krea2_init_image)
+        if getattr(self, 'described_init_image', None) is not None:
+            described = self.sd_model.describe_image(self.described_init_image)
             if described:
                 prompts = [f'{x}. {described}' for x in prompts]
-                self.extra_generation_params['Krea2 image description'] = described
+                self.extra_generation_params[f"{'MOSS' if getattr(self.sd_model, 'is_moss', False) else 'Krea2'} image description"] = described
 
         prompts = prompt_parser.SdConditioning(prompts, width=self.width, height=self.height, distilled_cfg_scale=self.distilled_cfg_scale)
         negative_prompts = prompt_parser.SdConditioning(self.negative_prompts, width=self.width, height=self.height, is_negative_prompt=True, distilled_cfg_scale=self.distilled_cfg_scale)
@@ -914,6 +914,13 @@ def _apply_krea2(p):
     p.extra_generation_params['Krea2 schedule'] = mode
 
 
+def _record_moss(p):
+    """MOSS-Image: note the step-distillation LoRA that was merged into the model at load."""
+    turbo = getattr(p.sd_model, 'turbo', '') if getattr(p.sd_model, 'is_moss', False) else ''
+    if turbo:
+        p.extra_generation_params['MOSS turbo'] = turbo.rsplit('-', 2)[0]
+
+
 def process_images_inner(p: StableDiffusionProcessing) -> Processed:
     """this is the main loop that both txt2img and img2img use; it calls func_init once inside all the scopes and func_sample once per batch"""
 
@@ -958,6 +965,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
     p.fill_fields_from_opts()
     _apply_anima_turbo(p)  # inject turbo LoRA + clamp steps/CFG before prompts are built
     _apply_krea2(p)
+    _record_moss(p)
     p.setup_prompts()
 
     if isinstance(seed, list):
@@ -1913,10 +1921,12 @@ class StableDiffusionProcessingImg2Img(StableDiffusionProcessing):
 
         self.image_conditioning = self.img2img_image_conditioning(image * 2 - 1, self.init_latent, image_mask, self.mask_round)
 
-        # up to 0.35 the picture is still readable in the noise; an inpainting prompt is about the hole, not the picture
-        if getattr(self.sd_model, 'is_krea2', False) and opts.krea2_img2img_describe \
-                and self.denoising_strength > 0.35 and image_mask is None and len(imgs) == 1:
-            self.krea2_init_image = image[0] * 2 - 1
+        # below these strengths the picture is still readable in the noise (Krea 2 misreads it from about 0.4, MOSS
+        # only above 0.6); an inpainting prompt is about the hole, not the picture
+        describe = getattr(self.sd_model, 'is_krea2', False) and opts.krea2_img2img_describe and self.denoising_strength > 0.35 \
+            or getattr(self.sd_model, 'is_moss', False) and opts.moss_img2img_describe and self.denoising_strength > 0.6
+        if describe and image_mask is None and len(imgs) == 1:
+            self.described_init_image = image[0] * 2 - 1
 
     def sample(self, conditioning, unconditional_conditioning, seeds, subseeds, subseed_strength, prompts):
         x = self.rng.next()

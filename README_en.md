@@ -35,6 +35,7 @@ The architectures below are used like any regular model: place the checkpoint in
 | Z-Image / Z-Image-Turbo | Tongyi NextDiT + Qwen3 + AutoencoderKL | ~6B; Turbo generates 1024² in 8 steps | [ZIMAGE.md](ZIMAGE.md) |
 | FLUX.1 Krea [dev] | Flux architecture | reuses Forge's existing Flux engine; fp8 runs on a single 24 GB GPU | [KREA.md](KREA.md) |
 | Krea 2 (Turbo / Raw) | 12B single-stream DiT + Qwen3-VL-4B + Qwen-Image VAE | int8 W8A8 (Hadamard-rotated) + int8 attention picked per GPU; Turbo 8 steps: ~2.4 s (832x1216) / 4.0 s (1024x1536) on a 4090, ~5.3 s / 8.9 s on a 3090 | [KREA2.md](KREA2.md) |
+| MOSS-Image (Base / SFT) | 4.9B single-stream DiT + Qwen3.5-9B + FLUX.2 VAE | same int8 path as Krea 2; an 8-step distillation LoRA is merged by default: ~1.7 s (832x1216) / 2.6 s (1024x1536) on a 4090 | [MOSS.md](MOSS.md) |
 | Qwen-Image | 20B MMDiT + Qwen2.5-VL | fp8 puts the 20B on a single 24 GB GPU; bf16 when memory allows | [QWENIMAGE.md](QWENIMAGE.md) |
 
 For models that exceed available VRAM (e.g. the 20B Qwen-Image), the integration uses Forge's built-in quantized-loading path: provide an fp8 or gguf single-file, and at load time Forge replaces `Linear` layers with the corresponding quantized ops. So if the quantized build runs, the bf16 build runs too on a larger GPU — the same path, distinguished only by weight dtype.
